@@ -1,0 +1,23 @@
+{
+    "name":  "chceklist-project",
+    "version":  "1.0.0",
+    "description":  "Checklist management app for packaging projects",
+    "main":  "server.js",
+    "scripts":  {
+                    "start":  "node server.js"
+                },
+    "keywords":  [
+                     "checklist",
+                     "packaging",
+                     "moore"
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "dependencies":  {
+                         "dayjs":  "^1.11.18",
+                         "express":  "^5.1.0",
+                         "pdfkit":  "^0.17.2",
+                         "sqlite3":  "^5.1.7",
+                         "svg-to-pdfkit":  "^0.1.8"
+                     }
+}

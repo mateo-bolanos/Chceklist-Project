@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Moore Packaging Project Checklist</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <img src="assets/moore-logo.svg" alt="Moore Packaging Corporation logo" class="logo brand-logo">
+      <div class="header-titles">
+        <h1>Moore Packaging Checklist Hub</h1>
+        <p>Structured design control &amp; traceability</p>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <section class="projects-panel" aria-label="Projects dashboard">
+        <div class="panel-header">
+          <h2>Projects</h2>
+          <div class="search-bar">
+            <input id="projectSearch" type="search" placeholder="Search by project or docket number" aria-label="Search projects">
+            <button id="searchButton" type="button">Search</button>
+          </div>
+        </div>
+
+        <div id="projectsFeedback" class="feedback" role="status" aria-live="polite"></div>
+
+        <div class="projects-table-wrapper">
+          <table id="projectsTable" class="projects-table">
+            <thead>
+              <tr>
+                <th scope="col">Project #</th>
+                <th scope="col">Customer</th>
+                <th scope="col">Priority</th>
+                <th scope="col">Status</th>
+                <th scope="col">Completion</th>
+                <th scope="col">Updated</th>
+              </tr>
+            </thead>
+            <tbody id="projectsTableBody">
+              <tr><td colspan="6" class="empty">No projects yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <article class="card new-project-card" aria-labelledby="newProjectTitle">
+          <h3 id="newProjectTitle">Create New Project</h3>
+          <form id="newProjectForm" novalidate>
+            <div class="form-field">
+              <label for="projectNumber">Project number<span aria-hidden="true">*</span></label>
+              <input id="projectNumber" name="projectNumber" type="text" autocomplete="off" required>
+              <p class="hint">Example: MP-2024-001</p>
+            </div>
+
+
+            <div class="form-field">
+              <label for="customerName">Customer name</label>
+              <input id="customerName" name="customerName" type="text" autocomplete="off">
+            </div>
+            <div class="form-field">
+              <label for="projectPriority">Priority<span aria-hidden="true">*</span></label>
+              <select id="projectPriority" name="projectPriority">
+                <option value="normal" selected>Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </div>
+
+            <fieldset class="form-field" id="docketFieldset">
+              <legend>Docket / CAD numbers<span aria-hidden="true">*</span></legend>
+              <div id="docketInputs" class="docket-inputs" data-placeholder="Add another docket"></div>
+              <p class="hint">Each docket must be unique across all projects.</p>
+              <div id="docketErrors" class="field-errors" role="alert"></div>
+            </fieldset>
+
+            <div class="form-actions">
+              <button type="submit" class="primary">Create project</button>
+              <button type="reset" class="ghost" id="resetProjectForm">Clear</button>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <section class="checklist-panel is-empty" id="checklistPanel" aria-live="polite">
+        <div class="empty-state" id="emptyChecklistState">
+          <h2>Select a project to review the checklist</h2>
+          <p>Choose a project from the table or create a new one to begin.</p>
+        </div>
+
+        <div class="checklist-wrapper hidden" id="checklistWrapper">
+          <header class="panel-header checklist-header">
+            <div>
+              <h2 id="checklistProjectTitle">Checklist</h2>
+              <p id="checklistProjectMeta" class="meta"></p>
+            </div>
+            <div class="checklist-actions">
+              <button id="downloadPdfButton" type="button" class="ghost">Download PDF</button>
+              <button id="deleteProjectButton" type="button" class="danger-outline">Delete project</button>
+              <button id="resetChecklistButton" type="button" class="danger">Reset checklist</button>
+            </div>
+          </header>
+
+          <div id="checklistFeedback" class="feedback" role="status"></div>
+
+          <section class="progress-summary" id="progressSummary"></section>
+
+          <div class="checklist-content" id="checklistContainer"></div>
+
+          <footer class="checklist-footer">
+            <span id="unsavedIndicator" class="unsaved hidden">Unsaved changes</span>
+            <div class="footer-actions">
+              <button id="saveChecklistButton" type="button" class="primary">Save progress</button>
+            </div>
+          </footer>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
+
+
+
+
+
