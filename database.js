@@ -112,6 +112,41 @@ const sections = [
     ]
   }
 ];
+const PROJECT_PROGRESS_VIEW_SQL = `CREATE VIEW IF NOT EXISTS project_progress AS
+  SELECT
+    p.id AS project_id,
+    p.project_number,
+    p.customer_name,
+    p.status,
+    p.priority,
+    p.created_at,
+    p.updated_at,
+    COUNT(ci.id) AS total_steps,
+    SUM(CASE WHEN pci.status = 'completed' THEN 1 ELSE 0 END) AS completed_steps,
+    ROUND(CAST(SUM(CASE WHEN pci.status = 'completed' THEN 1 ELSE 0 END) AS REAL) / NULLIF(COUNT(ci.id), 0) * 100, 2) AS completion_percent,
+    MAX(pci.updated_at) AS last_activity
+  FROM projects p
+  JOIN project_checklist_items pci ON pci.project_id = p.id
+  JOIN checklist_items ci ON ci.id = pci.checklist_item_id
+  GROUP BY p.id
+`;
+
+function rebuildProjectProgressView(callback = () => {}) {
+  db.serialize(() => {
+    db.run('DROP VIEW IF EXISTS project_progress', (dropErr) => {
+      if (dropErr) {
+        console.error('Failed to drop project_progress view', dropErr);
+      }
+
+      db.run(PROJECT_PROGRESS_VIEW_SQL, (createErr) => {
+        if (createErr) {
+          console.error('Failed to create project_progress view', createErr);
+        }
+        callback(createErr || dropErr);
+      });
+    });
+  });
+}
 
 function initializeDatabase() {
   db.serialize(() => {
@@ -120,7 +155,6 @@ function initializeDatabase() {
     db.run(`CREATE TABLE IF NOT EXISTS projects (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_number TEXT NOT NULL UNIQUE,
-      project_title TEXT,
       customer_name TEXT,
       status TEXT NOT NULL DEFAULT 'in_progress',
       priority TEXT NOT NULL DEFAULT 'normal',
@@ -129,6 +163,7 @@ function initializeDatabase() {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
     ensureProjectPriorityColumn();
+    removeProjectTitleColumn(rebuildProjectProgressView);
 
     db.run(`CREATE TABLE IF NOT EXISTS dockets (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,23 +232,6 @@ function initializeDatabase() {
       FOREIGN KEY(checklist_item_id) REFERENCES checklist_items(id) ON DELETE SET NULL
     )`);
 
-    db.run('DROP VIEW IF EXISTS project_progress');
-    db.run(`CREATE VIEW IF NOT EXISTS project_progress AS
-      SELECT
-        p.id AS project_id,
-        p.project_number,
-        p.project_title,\r\n        p.customer_name,\r\n        p.status,\r\n        p.priority,
-        p.created_at,
-        p.updated_at,
-        COUNT(ci.id) AS total_steps,
-        SUM(CASE WHEN pci.status = 'completed' THEN 1 ELSE 0 END) AS completed_steps,
-        ROUND(CAST(SUM(CASE WHEN pci.status = 'completed' THEN 1 ELSE 0 END) AS REAL) / NULLIF(COUNT(ci.id), 0) * 100, 2) AS completion_percent,
-        MAX(pci.updated_at) AS last_activity
-      FROM projects p
-      JOIN project_checklist_items pci ON pci.project_id = p.id
-      JOIN checklist_items ci ON ci.id = pci.checklist_item_id
-      GROUP BY p.id
-    `);
   });
 
   seedSections();
@@ -242,6 +260,61 @@ function ensureProjectPriorityColumn() {
   });
 }
 
+function removeProjectTitleColumn(callback = () => {}) {
+  db.all("PRAGMA table_info(projects)", (err, columns) => {
+    if (err) {
+      console.error('Failed to inspect projects table', err);
+      callback();
+      return;
+    }
+
+    const columnList = Array.isArray(columns) ? columns : [];
+    const hasProjectTitle = columnList.some((column) => column.name === 'project_title');
+    if (!hasProjectTitle) {
+      callback();
+      return;
+    }
+
+    db.serialize(() => {
+      db.run('DROP VIEW IF EXISTS project_progress', (dropErr) => {
+        if (dropErr) {
+          console.error('Failed to drop project_progress view before rebuilding projects table', dropErr);
+        }
+
+        db.exec(
+          `BEGIN TRANSACTION;
+           DELETE FROM projects WHERE project_title IS NOT NULL AND TRIM(project_title) != '';
+           DROP TABLE IF EXISTS projects_new;
+           CREATE TABLE projects_new (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             project_number TEXT NOT NULL UNIQUE,
+             customer_name TEXT,
+             status TEXT NOT NULL DEFAULT 'in_progress',
+             priority TEXT NOT NULL DEFAULT 'normal',
+             notes TEXT,
+             created_at TEXT NOT NULL DEFAULT (datetime('now')),
+             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+           );
+           INSERT INTO projects_new (id, project_number, customer_name, status, priority, notes, created_at, updated_at)
+             SELECT id, project_number, customer_name, status, priority, notes, created_at, updated_at
+             FROM projects;
+           DROP TABLE projects;
+           ALTER TABLE projects_new RENAME TO projects;
+           UPDATE sqlite_sequence SET seq = (SELECT MAX(id) FROM projects) WHERE name = 'projects';
+           COMMIT;`,
+          (execErr) => {
+            if (execErr) {
+              console.error('Failed to rebuild projects table without project_title column', execErr);
+              db.exec('ROLLBACK');
+            }
+
+            callback();
+          }
+        );
+      });
+    });
+  });
+}
 function seedSections() {
   db.serialize(() => {
     sections.forEach((section, sectionIndex) => {
@@ -303,6 +376,14 @@ module.exports = {
   initializeDatabase,
   touchProject
 };
+
+
+
+
+
+
+
+
 
 
 

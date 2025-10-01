@@ -1,0 +1,16 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" role="img" aria-labelledby="logoTitle logoDesc">
+  <title id="logoTitle">Moore Packaging Corporation</title>
+  <desc id="logoDesc">Stylized packaging mark with Moore Packaging Corporation wordmark</desc>
+  <style>
+    .icon-shape { fill: #1d4ed8; }
+    .wordmark-primary { fill: #111827; font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; letter-spacing: 1.6px; }
+    .wordmark-secondary { fill: #2563eb; font-family: 'Segoe UI', Arial, sans-serif; font-weight: 600; letter-spacing: 1.1px; }
+  </style>
+  <g class="icon-shape">
+    <polygon points="0,38 54,18 66,24 12,44" />
+    <polygon points="10,53 64,33 76,39 22,59" opacity="0.85" />
+    <polygon points="20,68 74,48 86,54 32,74" opacity="0.7" />
+  </g>
+  <text class="wordmark-primary" font-size="28" x="98" y="34">MOORE</text>
+  <text class="wordmark-secondary" font-size="18" x="98" y="56">PACKAGING CORPORATION</text>
+</svg>

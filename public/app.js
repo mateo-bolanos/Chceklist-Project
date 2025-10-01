@@ -10,9 +10,9 @@ const elements = {
   projectsTableBody: document.getElementById('projectsTableBody'),
   projectsFeedback: document.getElementById('projectsFeedback'),
   newProjectForm: document.getElementById('newProjectForm'),
+  projectNumberInput: document.getElementById('projectNumber'),
   docketInputs: document.getElementById('docketInputs'),
   docketErrors: document.getElementById('docketErrors'),
-  projectPriorityInput: document.getElementById('projectPriority'),
   resetProjectForm: document.getElementById('resetProjectForm'),
   checklistPanel: document.getElementById('checklistPanel'),
   emptyChecklistState: document.getElementById('emptyChecklistState'),
@@ -22,6 +22,7 @@ const elements = {
   progressSummary: document.getElementById('progressSummary'),
   checklistContainer: document.getElementById('checklistContainer'),
   unsavedIndicator: document.getElementById('unsavedIndicator'),
+  externalProjectButton: document.getElementById('externalProjectButton'),
   downloadPdfButton: document.getElementById('downloadPdfButton'),
   deleteProjectButton: document.getElementById('deleteProjectButton'),
   resetChecklistButton: document.getElementById('resetChecklistButton'),
@@ -58,7 +59,6 @@ init();
 
 function init() {
   bindEvents();
-  elements.projectPriorityInput.value = defaultPriority;
   resetDocketInputs();
   loadProjects();
 }
@@ -79,8 +79,11 @@ function bindEvents() {
     clearFieldErrors();
   });
 
+  elements.externalProjectButton.addEventListener('click', handleExternalProjectLink);
+
   elements.saveChecklistButton.addEventListener('click', handleSaveChecklist);
   elements.resetChecklistButton.addEventListener('click', handleResetChecklist);
+  elements.deleteProjectButton.addEventListener('click', handleDeleteProject);
   elements.downloadPdfButton.addEventListener('click', () => {
     if (!state.selectedProject) return;
     window.open(`/api/projects/${state.selectedProject.project.id}/report`, '_blank');
@@ -92,6 +95,14 @@ function bindEvents() {
       event.returnValue = '';
     }
   });
+}
+
+function handleExternalProjectLink() {
+  if (!state.selectedProject) return;
+  const projectNumber = state.selectedProject.project.projectNumber;
+  if (!projectNumber) return;
+  const targetUrl = `https://online.moorepackaging.com/Show_project.aspx?p=${encodeURIComponent(projectNumber)}`;
+  window.open(targetUrl, '_blank', 'noopener');
 }
 
 function resetDocketInputs() {
@@ -167,6 +178,9 @@ function ensureDocketInputStructure() {
 
 function clearFieldErrors() {
   elements.docketErrors.textContent = '';
+  if (elements.projectNumberInput) {
+    elements.projectNumberInput.classList.remove('invalid');
+  }
   elements.docketInputs.querySelectorAll('input').forEach((input) => input.classList.remove('invalid'));
   setProjectsFeedback('');
 }
@@ -213,9 +227,15 @@ function renderProjects() {
       row.classList.add('active');
     }
 
+    const projectNumberLabel = escapeHtml(project.projectNumber || 'N/A');
+    const customerLabel = escapeHtml(project.customerName || 'Customer TBD');
+    const priorityValue = normalizePriority(project.priority);
+    const priorityLabel = escapeHtml(formatPriority(priorityValue));
+
     row.innerHTML = `
-      <td>${escapeHtml(project.projectNumber)}</td>
-      <td></td>
+      <td><span class="chip project-number">${projectNumberLabel}</span></td>
+      <td>${customerLabel}</td>
+      <td><span class="chip priority priority-${priorityValue}">${priorityLabel}</span></td>
       <td>${formatStatus(project.status)}</td>
       <td>${formatCompletion(project)}</td>
       <td>${formatDate(project.updatedAt)}</td>
@@ -350,13 +370,14 @@ async function handleCreateProject(event) {
 
   const formData = new FormData(elements.newProjectForm);
   const projectNumber = (formData.get('projectNumber') || '').trim();
-  const projectTitle = (formData.get('projectTitle') || '').trim();
-  const customerName = (formData.get('customerName') || '').trim();
-  const projectPriority = normalizePriority(formData.get('projectPriority'));
   const docketValues = getDocketValues();
 
   if (!projectNumber) {
     setProjectsFeedback('Project number is required.');
+    if (elements.projectNumberInput) {
+      elements.projectNumberInput.classList.add('invalid');
+      elements.projectNumberInput.focus();
+    }
     return;
   }
 
@@ -402,9 +423,6 @@ async function handleCreateProject(event) {
 
     const payload = {
       projectNumber,
-      projectTitle: projectTitle || null,
-      customerName: customerName || null,
-      priority: projectPriority,
       dockets: docketValues
     };
 
@@ -417,7 +435,18 @@ async function handleCreateProject(event) {
     if (!response.ok) {
       const data = await response.json().catch(() => ({ error: 'Failed to create project' }));
       const message = data && data.error ? data.error : 'Failed to create project';
-      setProjectsFeedback(message);
+      const isProjectNumberConflict = response.status === 409 && (!data || !Array.isArray(data.conflicts));
+      const feedbackMessage = isProjectNumberConflict
+        ? 'Project number already exists. Choose a different number.'
+        : message;
+
+      setProjectsFeedback(feedbackMessage);
+
+      if (isProjectNumberConflict && elements.projectNumberInput) {
+        elements.projectNumberInput.classList.add('invalid');
+        elements.projectNumberInput.focus();
+      }
+
       if (data && Array.isArray(data.conflicts)) {
         elements.docketErrors.textContent = `Conflicts: ${data.conflicts.join(', ')}`;
       }
@@ -428,7 +457,6 @@ async function handleCreateProject(event) {
     const detail = await response.json();
     setProjectsFeedback('Project created successfully.');
     elements.newProjectForm.reset();
-    elements.projectPriorityInput.value = defaultPriority;
     resetDocketInputs();
     await loadProjects();
     openProject(detail.project.id, detail);
@@ -461,12 +489,17 @@ async function openProject(projectId, prefetchedDetail = null) {
 
 function setSelectedProject(detail) {
   const previousProjectId = state.selectedProject ? state.selectedProject.project.id : null;
-  const preservedCollapsed = previousProjectId === detail.project.id ? new Set(state.collapsedSections) : new Set();
+  const previousSectionIds = new Set(state.sectionById ? state.sectionById.keys() : []);
+  const isSameProject = previousProjectId === detail.project.id;
+  const preservedCollapsed = isSameProject ? new Set(state.collapsedSections) : new Set();
+
+  const baseCollapsed = isSameProject ? new Set(preservedCollapsed) : new Set();
 
   state.selectedProject = detail;
   state.sectionById = new Map();
   state.itemById = new Map();
-  state.collapsedSections = new Set();
+
+  const validCollapsed = new Set();
 
   detail.sections.forEach((section) => {
     state.sectionById.set(section.id, section);
@@ -474,10 +507,18 @@ function setSelectedProject(detail) {
       state.itemById.set(item.id, item);
     });
 
-    if (preservedCollapsed.has(section.id)) {
-      state.collapsedSections.add(section.id);
+    if (!isSameProject) {
+      baseCollapsed.add(section.id);
+    } else if (!previousSectionIds.has(section.id)) {
+      baseCollapsed.add(section.id);
+    }
+
+    if (baseCollapsed.has(section.id)) {
+      validCollapsed.add(section.id);
     }
   });
+
+  state.collapsedSections = validCollapsed;
 
   resetPendingChanges();
 }
@@ -486,39 +527,71 @@ function renderChecklist() {
     elements.checklistPanel.classList.add('is-empty');
     elements.checklistWrapper.classList.add('hidden');
     elements.emptyChecklistState.style.display = 'grid';
+    elements.externalProjectButton.disabled = true;
+    elements.downloadPdfButton.disabled = true;
+    elements.resetChecklistButton.disabled = true;
+    elements.deleteProjectButton.disabled = true;
+    elements.saveChecklistButton.disabled = true;
+    elements.checklistProjectTitle.textContent = 'Select a project';
+    elements.checklistProjectMeta.textContent = '';
     return;
   }
 
-  const { project, dockets, progress } = state.selectedProject;
+  const { project } = state.selectedProject;
   elements.checklistPanel.classList.remove('is-empty');
   elements.emptyChecklistState.style.display = 'none';
   elements.checklistWrapper.classList.remove('hidden');
+  elements.externalProjectButton.disabled = false;
 
-    const titleSuffix = project.projectTitle ? ` - ${project.projectTitle}` : '';
-    title.textContent = section.title;
+  const projectLabel = project.projectNumber
+    ? `Project ${project.projectNumber}`
+    : `Project #${project.id}`;
+  elements.checklistProjectTitle.textContent = projectLabel;
 
   const metaParts = [];
-  metaParts.push(project.customerName ? project.customerName : 'Customer TBD');
+  if (project.customerName) {
+    metaParts.push(project.customerName);
+  } else {
+    metaParts.push('Customer TBD');
+  }
   metaParts.push(`Priority ${formatPriority(project.priority)}`);
-  metaParts.push(`Created ${formatDate(project.createdAt)}`);
+  if (project.createdAt) {
+    metaParts.push(`Created ${formatDate(project.createdAt)}`);
+  }
   elements.checklistProjectMeta.textContent = metaParts.join(' | ');
 
   elements.downloadPdfButton.disabled = false;
   elements.resetChecklistButton.disabled = false;
   elements.deleteProjectButton.disabled = false;
   elements.saveChecklistButton.disabled = false;
-renderProgressSummary();
+
+  renderProgressSummary();
   renderChecklistSections();
   updateUnsavedIndicator();
   showChecklistFeedback('');
 }
 
 function renderProgressSummary() {
-  const { project, dockets, progress } = state.selectedProject;
+  const { project, dockets = [], progress = {} } = state.selectedProject;
   const container = elements.progressSummary;
   container.innerHTML = '';
 
-  const completionChip = createChip(`Completion: ${progress.completionPercent || 0}% (${progress.completedSteps}/${progress.totalSteps})`, 'primary');
+  const completedStepsNumber = Number(progress.completedSteps);
+  const totalStepsNumber = Number(progress.totalSteps);
+  const percentNumber = Number(progress.completionPercent);
+
+  const completedSteps = Number.isFinite(completedStepsNumber) ? completedStepsNumber : 0;
+  const totalSteps = Number.isFinite(totalStepsNumber) ? totalStepsNumber : 0;
+  const percentValue = Number.isFinite(percentNumber)
+    ? percentNumber
+    : totalSteps > 0
+      ? (completedSteps / totalSteps) * 100
+      : 0;
+  const percentLabel = Number.isFinite(percentValue) ? percentValue.toFixed(0) : '0';
+  const completionChip = createChip(
+    `Completion: ${percentLabel}% (${completedSteps}/${totalSteps})`,
+    'primary'
+  );
   container.appendChild(completionChip);
 
   const currentStatus = state.pending.projectStatus || project.status;
@@ -568,7 +641,10 @@ function renderProgressSummary() {
   priorityChip.appendChild(priorityLabel);
   priorityChip.appendChild(prioritySelect);
   container.appendChild(priorityChip);
-  const docketChip = createChip(`Dockets: ${dockets.map((entry) => entry.docketNumber).join(', ')}`);
+  const docketLabel = dockets.length
+    ? dockets.map((entry) => entry.docketNumber).join(', ')
+    : 'None assigned';
+  const docketChip = createChip(`Dockets: ${docketLabel}`);
   container.appendChild(docketChip);
 
   if (progress.lastActivity) {
@@ -674,7 +750,6 @@ function renderChecklistSections() {
 
     sectionMeta.appendChild(initialsWrapper);
     sectionMeta.appendChild(notesWrapper);
-    sectionBody.appendChild(sectionMeta);
 
     const list = document.createElement('ul');
     list.className = 'checklist-items';
@@ -706,13 +781,64 @@ function renderChecklistSections() {
 
       const noteContainer = document.createElement('div');
       noteContainer.className = 'item-note';
+      const noteToggle = document.createElement('button');
+      noteToggle.type = 'button';
+      noteToggle.className = 'note-toggle';
+      noteToggle.setAttribute('aria-expanded', 'false');
+
+      const notePreview = document.createElement('span');
+      notePreview.className = 'note-preview';
+
+      const noteEditor = document.createElement('div');
+      noteEditor.className = 'note-editor is-hidden';
       const textarea = document.createElement('textarea');
-      textarea.placeholder = 'Add note (optional)';
+      textarea.placeholder = 'Add note';
       textarea.value = item.note || '';
+      noteEditor.appendChild(textarea);
+
+      const syncNoteUi = () => {
+        const normalized = textarea.value.trim();
+        notePreview.textContent = normalized;
+        notePreview.classList.toggle('is-hidden', normalized.length === 0);
+        noteToggle.textContent = normalized.length ? 'Edit note' : '+ Add note';
+      };
+
+      const toggleEditor = (force) => {
+        const shouldOpen = force !== undefined ? force : noteEditor.classList.contains('is-hidden');
+        noteEditor.classList.toggle('is-hidden', !shouldOpen);
+        noteContainer.classList.toggle('is-open', shouldOpen);
+        noteToggle.setAttribute('aria-expanded', String(shouldOpen));
+        if (shouldOpen) {
+          requestAnimationFrame(() => textarea.focus());
+        }
+      };
+
+      noteToggle.addEventListener('click', () => {
+        toggleEditor();
+      });
+
       textarea.addEventListener('input', (event) => {
         applyItemChange(item.id, { note: event.target.value });
+        syncNoteUi();
       });
-      noteContainer.appendChild(textarea);
+
+      textarea.addEventListener('blur', () => {
+        syncNoteUi();
+        if (!textarea.value.trim()) {
+          toggleEditor(false);
+        }
+      });
+
+      syncNoteUi();
+      if (textarea.value.trim()) {
+        notePreview.classList.remove('is-hidden');
+      } else {
+        notePreview.classList.add('is-hidden');
+      }
+
+      noteContainer.appendChild(noteToggle);
+      noteContainer.appendChild(notePreview);
+      noteContainer.appendChild(noteEditor);
       main.appendChild(noteContainer);
 
       listItem.appendChild(main);
@@ -728,6 +854,7 @@ function renderChecklistSections() {
     });
 
     sectionBody.appendChild(list);
+    sectionBody.appendChild(sectionMeta);
     sectionEl.appendChild(sectionBody);
     container.appendChild(sectionEl);
   });
@@ -855,7 +982,8 @@ async function handleSaveChecklist() {
       initials: value.initials,
       notes: value.notes
     })),
-    projectStatus: state.pending.projectStatus
+    projectStatus: state.pending.projectStatus,
+    projectPriority: state.pending.projectPriority
   };
 
   elements.saveChecklistButton.disabled = true;
@@ -951,6 +1079,7 @@ async function handleDeleteProject() {
     elements.resetChecklistButton.disabled = disabledState;
     elements.downloadPdfButton.disabled = disabledState;
     elements.saveChecklistButton.disabled = disabledState;
+    elements.externalProjectButton.disabled = disabledState;
   }
 }
 function showChecklistFeedback(message) {
@@ -966,6 +1095,39 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

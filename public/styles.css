@@ -27,6 +27,10 @@ body {
   min-height: 100vh;
 }
 
+.is-hidden {
+  display: none !important;
+}
+
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -73,7 +77,7 @@ body {
 
 .app-main {
   display: grid;
-  grid-template-columns: minmax(460px, 520px) 1fr;
+  grid-template-columns: minmax(520px, 640px) 1fr;
   gap: 24px;
   padding: 24px 36px 48px;
   flex: 1;
@@ -354,13 +358,22 @@ button:disabled {
   gap: 16px;
 }
 
-.progress-summary .chip {
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: var(--bg-panel);
   border: 1px solid var(--border-color);
+  background: var(--bg-panel);
   font-size: 0.85rem;
   color: var(--text-secondary);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.progress-summary .chip {
+  flex: 0 0 auto;
 }
 
 .progress-summary .chip.primary {
@@ -459,19 +472,54 @@ button:disabled {
 }
 
 .item-note {
-  margin-top: 4px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.item-note textarea {
+.note-toggle {
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.note-toggle:hover,
+.note-toggle:focus {
+  color: var(--primary-hover);
+  text-decoration: underline;
+  outline: none;
+}
+
+.item-note.is-open .note-toggle {
+  color: var(--primary-hover);
+}
+
+.note-preview {
+  background: rgba(29, 78, 216, 0.08);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.note-editor textarea {
   width: 100%;
   min-height: 60px;
   padding: 8px 10px;
   border-radius: 6px;
   border: 1px solid var(--border-color);
   font-size: 0.9rem;
+  resize: vertical;
 }
 
-.item-note textarea:focus {
+.note-editor textarea:focus {
   border-color: var(--primary);
   outline: none;
 }
@@ -582,8 +630,21 @@ button.danger-outline:focus {
   text-transform: capitalize;
 }
 
+
+.chip.project-number {
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+}
+
 .chip.priority {
   border-color: var(--border-color);
+}
+
+.projects-table td .chip {
+  display: inline-flex;
+  padding: 4px 10px;
+  font-size: 0.8rem;
 }
 
 .chip.priority.priority-high {

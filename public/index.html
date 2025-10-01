@@ -56,19 +56,6 @@
             </div>
 
 
-            <div class="form-field">
-              <label for="customerName">Customer name</label>
-              <input id="customerName" name="customerName" type="text" autocomplete="off">
-            </div>
-            <div class="form-field">
-              <label for="projectPriority">Priority<span aria-hidden="true">*</span></label>
-              <select id="projectPriority" name="projectPriority">
-                <option value="normal" selected>Normal</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </div>
-
             <fieldset class="form-field" id="docketFieldset">
               <legend>Docket / CAD numbers<span aria-hidden="true">*</span></legend>
               <div id="docketInputs" class="docket-inputs" data-placeholder="Add another docket"></div>
@@ -97,6 +84,7 @@
               <p id="checklistProjectMeta" class="meta"></p>
             </div>
             <div class="checklist-actions">
+              <button id="externalProjectButton" type="button" class="ghost" disabled>Go to project</button>
               <button id="downloadPdfButton" type="button" class="ghost">Download PDF</button>
               <button id="deleteProjectButton" type="button" class="danger-outline">Delete project</button>
               <button id="resetChecklistButton" type="button" class="danger">Reset checklist</button>
@@ -123,6 +111,10 @@
   <script src="app.js" defer></script>
 </body>
 </html>
+
+
+
+
 
 
 

@@ -53,8 +53,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/projects', async (req, res) => {
-  const requestedPriority = String(priority || 'normal').toLowerCase();
-  const normalizedPriority = allowedPriorities.has(requestedPriority) ? requestedPriority : 'normal';
+
 
   try {
     const searchTerm = (req.query.search || '').trim();
@@ -63,8 +62,8 @@ app.get('/api/projects', async (req, res) => {
 
     if (searchTerm) {
       const like = `%${searchTerm}%`;
-      filters.push(`(p.project_number LIKE ? OR p.project_title LIKE ? OR p.customer_name LIKE ? OR EXISTS (SELECT 1 FROM dockets d2 WHERE d2.project_id = p.id AND d2.docket_number LIKE ?))`);
-      params.push(like, like, like, like);
+      filters.push(`(p.project_number LIKE ? OR p.customer_name LIKE ? OR EXISTS (SELECT 1 FROM dockets d2 WHERE d2.project_id = p.id AND d2.docket_number LIKE ?))`);
+      params.push(like, like, like);
     }
 
     const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
@@ -73,7 +72,6 @@ app.get('/api/projects', async (req, res) => {
       `SELECT
          p.id,
          p.project_number,
-         p.project_title,
          p.customer_name,
          p.status,
          p.priority,
@@ -105,7 +103,7 @@ app.get('/api/projects', async (req, res) => {
     const projects = rows.map((row) => ({
       id: row.id,
       projectNumber: row.project_number,
-      projectTitle: row.project_title,
+      projectTitle: null,
       customerName: row.customer_name,
       status: row.status,
       priority: row.priority || 'normal',
@@ -125,8 +123,7 @@ app.get('/api/projects', async (req, res) => {
 });
 
 app.get('/api/projects/:id', async (req, res) => {
-  const requestedPriority = String(priority || 'normal').toLowerCase();
-  const normalizedPriority = allowedPriorities.has(requestedPriority) ? requestedPriority : 'normal';
+
 
   try {
     const projectId = Number(req.params.id);
@@ -144,12 +141,14 @@ app.get('/api/projects/:id', async (req, res) => {
 app.post('/api/projects', async (req, res) => {
   const {
     projectNumber,
-    projectTitle = null,
     customerName = null,
     notes = null,
     dockets = [],
     priority = 'normal'
   } = req.body || {};
+
+  const requestedPriority = String((priority || 'normal')).toLowerCase();
+  const normalizedPriority = allowedPriorities.has(requestedPriority) ? requestedPriority : 'normal';
 
   const trimmedNumber = (projectNumber || '').trim();
   if (!trimmedNumber) {
@@ -198,8 +197,8 @@ app.post('/api/projects', async (req, res) => {
     await runAsync('BEGIN');
 
     const projectInsert = await runAsync(
-      'INSERT INTO projects (project_number, project_title, customer_name, notes, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [trimmedNumber, projectTitle, customerName, notes, 'in_progress', normalizedPriority, timestamp, timestamp]
+      'INSERT INTO projects (project_number, customer_name, notes, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [trimmedNumber, customerName, notes, 'in_progress', normalizedPriority, timestamp, timestamp]
     );
     const projectId = projectInsert.lastID;
 
@@ -249,7 +248,13 @@ app.post('/api/projects', async (req, res) => {
 
 app.put('/api/projects/:id/checklist', async (req, res) => {
   const projectId = Number(req.params.id);
-  const { items = [], sections = [], projectStatus = null, updatedBy = null } = req.body || {};
+  const {
+    items = [],
+    sections = [],
+    projectStatus = null,
+    projectPriority = null,
+    updatedBy = null
+  } = req.body || {};
 
   try {
     const projectExists = await getAsync('SELECT id, status, priority FROM projects WHERE id = ?', [projectId]);
@@ -419,7 +424,7 @@ app.put('/api/projects/:id/checklist', async (req, res) => {
       console.error('Rollback failed', rollbackError);
     }
     console.error('Failed to update checklist', error);
-    res.status(500).json({ error: 'Failed to update checklist' });
+    res.status(500).json({ error: 'Failed to update checklist', detail: error.message });
   }
 });
 
@@ -472,6 +477,29 @@ app.post('/api/projects/:id/reset', async (req, res) => {
 });
 
 app.get('/api/dockets/check', async (req, res) => {
+  const rawValue = (req.query.value || '').trim();
+  const projectId = req.query.projectId ? Number(req.query.projectId) : null;
+  if (!rawValue) {
+    return res.status(400).json({ error: 'Provide a docket number to validate' });
+  }
+
+  const normalized = rawValue.toUpperCase();
+
+  try {
+    let query = 'SELECT project_id FROM dockets WHERE UPPER(docket_number) = ?';
+    const params = [normalized];
+    if (projectId) {
+      query += ' AND project_id != ?';
+      params.push(projectId);
+    }
+    const existing = await getAsync(query, params);
+    res.json({ available: !existing });
+  } catch (error) {
+    console.error('Failed to verify docket availability', error);
+    res.status(500).json({ error: 'Failed to verify docket' });
+  }
+});
+
 app.delete('/api/projects/:id', async (req, res) => {
   const projectId = Number(req.params.id);
 
@@ -497,29 +525,7 @@ app.delete('/api/projects/:id', async (req, res) => {
       console.error('Rollback failed', rollbackError);
     }
     console.error('Failed to delete project', error);
-    res.status(500).json({ error: 'Failed to delete project' });
-  }
-});
-  const rawValue = (req.query.value || '').trim();
-  const projectId = req.query.projectId ? Number(req.query.projectId) : null;
-  if (!rawValue) {
-    return res.status(400).json({ error: 'Provide a docket number to validate' });
-  }
-
-  const normalized = rawValue.toUpperCase();
-
-  try {
-    let query = 'SELECT project_id FROM dockets WHERE UPPER(docket_number) = ?';
-    const params = [normalized];
-    if (projectId) {
-      query += ' AND project_id != ?';
-      params.push(projectId);
-    }
-    const existing = await getAsync(query, params);
-    res.json({ available: !existing });
-  } catch (error) {
-    console.error('Failed to verify docket availability', error);
-    res.status(500).json({ error: 'Failed to verify docket' });
+    res.status(500).json({ error: 'Failed to delete project', detail: error.message });
   }
 });
 
@@ -712,7 +718,7 @@ async function fetchProjectDetail(projectId) {
     project: {
       id: projectRow.id,
       projectNumber: projectRow.project_number,
-      projectTitle: projectRow.project_title,
+      projectTitle: null,
       customerName: projectRow.customer_name,
       status: projectRow.status,
       priority: projectRow.priority || 'normal',
@@ -734,6 +740,13 @@ async function fetchProjectDetail(projectId) {
     }
   };
 }
+
+
+
+
+
+
+
 
 
 
