@@ -218,28 +218,28 @@ function renderProjects() {
     return;
   }
 
-  const selectedId = state.selectedProject ? state.selectedProject.project.id : null;
+    const selectedId = state.selectedProject ? state.selectedProject.project.id : null;
 
-  state.projects.forEach((project) => {
-    const row = document.createElement('tr');
-    row.dataset.projectId = project.id;
-    if (project.id === selectedId) {
-      row.classList.add('active');
-    }
+    state.projects.forEach((project) => {
+      const row = document.createElement('tr');
+      row.dataset.projectId = project.id;
+      if (project.id === selectedId) {
+        row.classList.add('active');
+      }
 
-    const projectNumberLabel = escapeHtml(project.projectNumber || 'N/A');
-    const customerLabel = escapeHtml(project.customerName || 'Customer TBD');
-    const priorityValue = normalizePriority(project.priority);
-    const priorityLabel = escapeHtml(formatPriority(priorityValue));
+      const projectNumberLabel = escapeHtml(project.projectNumber || 'N/A');
+      const lastActionLabel = formatProjectLastAction(project);
+      const priorityValue = normalizePriority(project.priority);
+      const priorityLabel = escapeHtml(formatPriority(priorityValue));
 
-    row.innerHTML = `
-      <td><span class="chip project-number">${projectNumberLabel}</span></td>
-      <td>${customerLabel}</td>
-      <td><span class="chip priority priority-${priorityValue}">${priorityLabel}</span></td>
-      <td>${formatStatus(project.status)}</td>
-      <td>${formatCompletion(project)}</td>
-      <td>${formatDate(project.updatedAt)}</td>
-    `;
+      row.innerHTML = `
+        <td><span class="chip project-number">${projectNumberLabel}</span></td>
+        <td>${lastActionLabel}</td>
+        <td><span class="chip priority priority-${priorityValue}">${priorityLabel}</span></td>
+        <td>${formatStatus(project.status)}</td>
+        <td>${formatCompletion(project)}</td>
+        <td>${formatDate(project.updatedAt)}</td>
+      `;
 
     row.addEventListener('click', () => openProject(project.id));
     tbody.appendChild(row);
@@ -267,6 +267,23 @@ function formatCompletion(project) {
   if (!project.totalSteps) return '0%';
   const percent = project.completionPercent || 0;
   return `${percent.toFixed(0)}% (${project.completedSteps}/${project.totalSteps})`;
+}
+
+function formatProjectLastAction(project) {
+  const baseLabel = project.lastActionLabel && project.lastActionLabel.trim()
+    ? project.lastActionLabel.trim()
+    : 'No activity yet';
+  const actor = project.lastActionBy && project.lastActionBy.trim()
+    ? ` by ${project.lastActionBy.trim()}`
+    : '';
+  let timestamp = '';
+  if (project.lastActionAt) {
+    const formatted = formatDate(project.lastActionAt);
+    if (formatted) {
+      timestamp = ` (${formatted})`;
+    }
+  }
+  return escapeHtml(`${baseLabel}${actor}${timestamp}`);
 }
 
 function formatDate(value) {
@@ -549,12 +566,18 @@ function renderChecklist() {
   elements.checklistProjectTitle.textContent = projectLabel;
 
   const metaParts = [];
-  if (project.customerName) {
-    metaParts.push(project.customerName);
-  } else {
-    metaParts.push('Customer TBD');
-  }
   metaParts.push(`Priority ${formatPriority(project.priority)}`);
+  if (project.lastAction && project.lastAction.label) {
+    const actionDetails = [];
+    actionDetails.push(project.lastAction.label);
+    if (project.lastAction.changedBy) {
+      actionDetails.push(`by ${project.lastAction.changedBy}`);
+    }
+    if (project.lastAction.changedAt) {
+      actionDetails.push(`(${formatDate(project.lastAction.changedAt)})`);
+    }
+    metaParts.push(actionDetails.join(' '));
+  }
   if (project.createdAt) {
     metaParts.push(`Created ${formatDate(project.createdAt)}`);
   }
@@ -646,6 +669,22 @@ function renderProgressSummary() {
     : 'None assigned';
   const docketChip = createChip(`Dockets: ${docketLabel}`);
   container.appendChild(docketChip);
+
+  if (project.lastAction && project.lastAction.label) {
+    const actionBits = [];
+    actionBits.push(project.lastAction.label);
+    if (project.lastAction.changedBy) {
+      actionBits.push(`by ${project.lastAction.changedBy}`);
+    }
+    if (project.lastAction.changedAt) {
+      actionBits.push(`(${formatDate(project.lastAction.changedAt)})`);
+    }
+    container.appendChild(createChip(`Last action: ${actionBits.join(' ')}`));
+  }
+
+  if (project.notes) {
+    container.appendChild(createChip(`Note: ${project.notes}`));
+  }
 
   if (progress.lastActivity) {
     container.appendChild(createChip(`Last activity: ${formatDate(progress.lastActivity)}`));

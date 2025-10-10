@@ -48,6 +48,90 @@ const allowedStatuses = new Set(['pending', 'completed', 'blocked', 'not_applica
 const allowedProjectStatuses = new Set(['in_progress', 'on_hold', 'completed', 'archived']);
 const allowedPriorities = new Set(['normal', 'high', 'urgent']);
 
+function safeJsonParse(value) {
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function formatStatusLabel(status) {
+  if (!status) return '';
+  return status
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function formatPriorityLabel(priority) {
+  if (!priority) return '';
+  return priority.charAt(0).toUpperCase() + priority.slice(1);
+}
+
+function formatChecklistStatus(status) {
+  switch (status) {
+    case 'completed':
+      return 'Completed';
+    case 'blocked':
+      return 'Blocked';
+    case 'not_applicable':
+      return 'Not Applicable';
+    case 'pending':
+    default:
+      return 'Pending';
+  }
+}
+
+function describeLastAction(changeType, newValueJson) {
+  if (!changeType) {
+    return 'No activity recorded';
+  }
+
+  const parsed = safeJsonParse(newValueJson);
+
+  switch (changeType) {
+    case 'project_created':
+      return 'Project created';
+    case 'project_status':
+      if (parsed && parsed.status) {
+        return `Status set to ${formatStatusLabel(parsed.status)}`;
+      }
+      return 'Project status updated';
+    case 'project_priority':
+      if (parsed && parsed.priority) {
+        return `Priority set to ${formatPriorityLabel(parsed.priority)}`;
+      }
+      return 'Project priority updated';
+    case 'project_reset':
+      return 'Project reset';
+    case 'section_update':
+      return 'Section notes updated';
+    case 'checklist_update':
+      if (parsed && parsed.status) {
+        return `Checklist item marked ${formatChecklistStatus(parsed.status)}`;
+      }
+      return 'Checklist item updated';
+    default:
+      return 'Activity logged';
+  }
+}
+
+function buildLastAction(changeType, newValue, changedAt, changedBy) {
+  if (!changeType) {
+    return null;
+  }
+
+  return {
+    type: changeType,
+    label: describeLastAction(changeType, newValue),
+    changedAt,
+    changedBy: changedBy || null
+  };
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: dayjs().toISOString() });
 });
@@ -62,7 +146,7 @@ app.get('/api/projects', async (req, res) => {
 
     if (searchTerm) {
       const like = `%${searchTerm}%`;
-      filters.push(`(p.project_number LIKE ? OR p.customer_name LIKE ? OR EXISTS (SELECT 1 FROM dockets d2 WHERE d2.project_id = p.id AND d2.docket_number LIKE ?))`);
+      filters.push(`(p.project_number LIKE ? OR p.notes LIKE ? OR EXISTS (SELECT 1 FROM dockets d2 WHERE d2.project_id = p.id AND d2.docket_number LIKE ?))`);
       params.push(like, like, like);
     }
 
@@ -72,7 +156,6 @@ app.get('/api/projects', async (req, res) => {
       `SELECT
          p.id,
          p.project_number,
-         p.customer_name,
          p.status,
          p.priority,
          p.created_at,
@@ -80,7 +163,11 @@ app.get('/api/projects', async (req, res) => {
          IFNULL(progress.total_steps, totals.total_steps) AS total_steps,
          IFNULL(progress.completed_steps, 0) AS completed_steps,
          ROUND(IFNULL(progress.completed_steps, 0) * 100.0 / NULLIF(IFNULL(progress.total_steps, totals.total_steps), 0), 2) AS completion_percent,
-         GROUP_CONCAT(d.docket_number, ', ') AS dockets
+         GROUP_CONCAT(d.docket_number, ', ') AS dockets,
+         MAX(last_change.change_type) AS last_change_type,
+         MAX(last_change.new_value) AS last_change_new_value,
+         MAX(last_change.changed_by) AS last_change_by,
+         MAX(last_change.changed_at) AS last_change_at
        FROM projects p
        CROSS JOIN (
          SELECT COUNT(*) AS total_steps FROM checklist_items
@@ -93,6 +180,21 @@ app.get('/api/projects', async (req, res) => {
          FROM project_checklist_items
          GROUP BY project_id
        ) progress ON progress.project_id = p.id
+       LEFT JOIN (
+         SELECT cl.project_id,
+                cl.change_type,
+                cl.new_value,
+                cl.changed_by,
+                cl.changed_at
+         FROM change_log cl
+         WHERE cl.id = (
+           SELECT cl2.id
+           FROM change_log cl2
+           WHERE cl2.project_id = cl.project_id
+           ORDER BY cl2.changed_at DESC, cl2.id DESC
+           LIMIT 1
+         )
+       ) last_change ON last_change.project_id = p.id
        LEFT JOIN dockets d ON d.project_id = p.id
        ${whereClause}
        GROUP BY p.id
@@ -100,20 +202,30 @@ app.get('/api/projects', async (req, res) => {
       params
     );
 
-    const projects = rows.map((row) => ({
-      id: row.id,
-      projectNumber: row.project_number,
-      projectTitle: null,
-      customerName: row.customer_name,
-      status: row.status,
-      priority: row.priority || 'normal',
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      totalSteps: row.total_steps || 0,
-      completedSteps: row.completed_steps || 0,
-      completionPercent: row.completion_percent || 0,
-      dockets: row.dockets ? row.dockets.split(', ').filter(Boolean) : []
-    }));
+    const projects = rows.map((row) => {
+      const lastAction = buildLastAction(
+        row.last_change_type,
+        row.last_change_new_value,
+        row.last_change_at,
+        row.last_change_by
+      );
+
+      return {
+        id: row.id,
+        projectNumber: row.project_number,
+        status: row.status,
+        priority: row.priority || 'normal',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        totalSteps: row.total_steps || 0,
+        completedSteps: row.completed_steps || 0,
+        completionPercent: row.completion_percent || 0,
+        dockets: row.dockets ? row.dockets.split(', ').filter(Boolean) : [],
+        lastActionLabel: lastAction ? lastAction.label : null,
+        lastActionAt: lastAction ? lastAction.changedAt : null,
+        lastActionBy: lastAction ? lastAction.changedBy : null
+      };
+    });
 
     res.json({ projects });
   } catch (error) {
@@ -141,7 +253,6 @@ app.get('/api/projects/:id', async (req, res) => {
 app.post('/api/projects', async (req, res) => {
   const {
     projectNumber,
-    customerName = null,
     notes = null,
     dockets = [],
     priority = 'normal'
@@ -197,8 +308,8 @@ app.post('/api/projects', async (req, res) => {
     await runAsync('BEGIN');
 
     const projectInsert = await runAsync(
-      'INSERT INTO projects (project_number, customer_name, notes, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [trimmedNumber, customerName, notes, 'in_progress', normalizedPriority, timestamp, timestamp]
+      'INSERT INTO projects (project_number, notes, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [trimmedNumber, notes, 'in_progress', normalizedPriority, timestamp, timestamp]
     );
     const projectId = projectInsert.lastID;
 
@@ -568,13 +679,13 @@ app.get('/api/projects/:id/report', async (req, res) => {
     if (project.projectTitle) {
       doc.text(`Project Title: ${project.projectTitle}`);
     }
-    if (project.customerName) {
-      doc.text(`Customer: ${project.customerName}`);
-    }
     doc.text(`Status: ${project.status}`);
     doc.text(`Priority: ${project.priority || 'normal'}`);
     doc.text(`Created: ${project.createdAt}`);
     doc.text(`Last Updated: ${project.updatedAt}`);
+    if (project.notes) {
+      doc.text(`Notes: ${project.notes}`);
+    }
     doc.text(`Completion: ${progress.completedSteps}/${progress.totalSteps} (${progress.completionPercent || 0}%)`);
     doc.moveDown();
     doc.text(`Dockets: ${dockets.map((d) => d.docketNumber).join(', ')}`);
@@ -714,17 +825,35 @@ async function fetchProjectDetail(projectId) {
     section.items.sort((a, b) => a.sequence - b.sequence);
   });
 
+  const lastChange = await getAsync(
+    `SELECT change_type, new_value, changed_by, changed_at
+     FROM change_log
+     WHERE project_id = ?
+     ORDER BY changed_at DESC, id DESC
+     LIMIT 1`,
+    [projectId]
+  );
+
+  const lastAction = lastChange
+    ? buildLastAction(
+        lastChange.change_type,
+        lastChange.new_value,
+        lastChange.changed_at,
+        lastChange.changed_by
+      )
+    : null;
+
   return {
     project: {
       id: projectRow.id,
       projectNumber: projectRow.project_number,
       projectTitle: null,
-      customerName: projectRow.customer_name,
       status: projectRow.status,
       priority: projectRow.priority || 'normal',
       notes: projectRow.notes,
       createdAt: projectRow.created_at,
-      updatedAt: projectRow.updated_at
+      updatedAt: projectRow.updated_at,
+      lastAction
     },
     dockets: dockets.map((entry) => ({
       id: entry.id,

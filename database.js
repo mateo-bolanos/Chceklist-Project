@@ -116,7 +116,6 @@ const PROJECT_PROGRESS_VIEW_SQL = `CREATE VIEW IF NOT EXISTS project_progress AS
   SELECT
     p.id AS project_id,
     p.project_number,
-    p.customer_name,
     p.status,
     p.priority,
     p.created_at,
@@ -155,7 +154,6 @@ function initializeDatabase() {
     db.run(`CREATE TABLE IF NOT EXISTS projects (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_number TEXT NOT NULL UNIQUE,
-      customer_name TEXT,
       status TEXT NOT NULL DEFAULT 'in_progress',
       priority TEXT NOT NULL DEFAULT 'normal',
       notes TEXT,
@@ -163,7 +161,7 @@ function initializeDatabase() {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
     ensureProjectPriorityColumn();
-    removeProjectTitleColumn(rebuildProjectProgressView);
+    removeProjectTitleColumn(() => removeCustomerNameColumn(rebuildProjectProgressView));
 
     db.run(`CREATE TABLE IF NOT EXISTS dockets (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -275,43 +273,76 @@ function removeProjectTitleColumn(callback = () => {}) {
       return;
     }
 
-    db.serialize(() => {
-      db.run('DROP VIEW IF EXISTS project_progress', (dropErr) => {
-        if (dropErr) {
-          console.error('Failed to drop project_progress view before rebuilding projects table', dropErr);
-        }
+    rebuildProjectsTable(columnList, callback);
+  });
+}
 
-        db.exec(
-          `BEGIN TRANSACTION;
-           DELETE FROM projects WHERE project_title IS NOT NULL AND TRIM(project_title) != '';
-           DROP TABLE IF EXISTS projects_new;
-           CREATE TABLE projects_new (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             project_number TEXT NOT NULL UNIQUE,
-             customer_name TEXT,
-             status TEXT NOT NULL DEFAULT 'in_progress',
-             priority TEXT NOT NULL DEFAULT 'normal',
-             notes TEXT,
-             created_at TEXT NOT NULL DEFAULT (datetime('now')),
-             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-           );
-           INSERT INTO projects_new (id, project_number, customer_name, status, priority, notes, created_at, updated_at)
-             SELECT id, project_number, customer_name, status, priority, notes, created_at, updated_at
-             FROM projects;
-           DROP TABLE projects;
-           ALTER TABLE projects_new RENAME TO projects;
-           UPDATE sqlite_sequence SET seq = (SELECT MAX(id) FROM projects) WHERE name = 'projects';
-           COMMIT;`,
-          (execErr) => {
-            if (execErr) {
-              console.error('Failed to rebuild projects table without project_title column', execErr);
-              db.exec('ROLLBACK');
-            }
+function removeCustomerNameColumn(callback = () => {}) {
+  db.all("PRAGMA table_info(projects)", (err, columns) => {
+    if (err) {
+      console.error('Failed to inspect projects table', err);
+      callback();
+      return;
+    }
 
-            callback();
+    const columnList = Array.isArray(columns) ? columns : [];
+    const hasCustomerName = columnList.some((column) => column.name === 'customer_name');
+    if (!hasCustomerName) {
+      callback();
+      return;
+    }
+
+    rebuildProjectsTable(columnList, callback);
+  });
+}
+
+function rebuildProjectsTable(columnList, callback = () => {}) {
+  const hasProjectTitle = columnList.some((column) => column.name === 'project_title');
+  const hasCustomerName = columnList.some((column) => column.name === 'customer_name');
+
+  const notesSelect = hasCustomerName
+    ? `CASE
+         WHEN customer_name IS NULL OR TRIM(customer_name) = '' THEN notes
+         WHEN notes IS NULL OR TRIM(notes) = '' THEN customer_name
+         ELSE notes || CHAR(10) || 'Customer: ' || customer_name
+       END`
+    : 'notes';
+
+  db.serialize(() => {
+    db.run('DROP VIEW IF EXISTS project_progress', (dropErr) => {
+      if (dropErr) {
+        console.error('Failed to drop project_progress view before rebuilding projects table', dropErr);
+      }
+
+      db.exec(
+        `BEGIN TRANSACTION;
+         ${hasProjectTitle ? "DELETE FROM projects WHERE project_title IS NOT NULL AND TRIM(project_title) != '';" : ''}
+         DROP TABLE IF EXISTS projects_new;
+         CREATE TABLE projects_new (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           project_number TEXT NOT NULL UNIQUE,
+           status TEXT NOT NULL DEFAULT 'in_progress',
+           priority TEXT NOT NULL DEFAULT 'normal',
+           notes TEXT,
+           created_at TEXT NOT NULL DEFAULT (datetime('now')),
+           updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+         );
+         INSERT INTO projects_new (id, project_number, status, priority, notes, created_at, updated_at)
+           SELECT id, project_number, status, priority, ${notesSelect}, created_at, updated_at
+           FROM projects;
+         DROP TABLE projects;
+         ALTER TABLE projects_new RENAME TO projects;
+         UPDATE sqlite_sequence SET seq = (SELECT MAX(id) FROM projects) WHERE name = 'projects';
+         COMMIT;`,
+        (execErr) => {
+          if (execErr) {
+            console.error('Failed to rebuild projects table with normalized schema', execErr);
+            db.exec('ROLLBACK');
           }
-        );
-      });
+
+          callback();
+        }
+      );
     });
   });
 }
